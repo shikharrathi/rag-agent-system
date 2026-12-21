@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+venv/
+.env
+*.env.local
+
+# ChromaDB
+vector_db/
+chunks/
+
+# Streamlit
+.streamlit/
+
+# RAGAS
+.evals/

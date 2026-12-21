@@ -1,0 +1,18 @@
+The RAG pipeline consists of several key steps:
+1. Document preparation and cleaning
+2. Text chunking into manageable pieces
+3. Embedding generation using a transformer model
+4. Storage in a vector database for similarity search
+5. Retrieval of relevant chunks when questions are asked
+6. Generation of answers by an LLM using the retrieved context
+
+The system can be extended with agent capabilities:
+- Tool use for web search, calculators, or APIs
+- Multi-step reasoning chains
+- Conversation memory and history tracking
+- Dynamic decision making about when to retrieve vs. answer directly
+
+Key components:
+- ChromaDB: Vector storage for similarity search
+- LangGraph: Agent reasoning framework
+- Streamlit: Web interface for user interaction
