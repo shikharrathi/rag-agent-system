@@ -7,27 +7,63 @@ from dotenv import load_dotenv
 from pypdf import PdfReader
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
-from langchain_openai import OpenAIEmbeddings, ChatOpenAI
 from langchain_community.vectorstores import Chroma
 from langgraph.graph import StateGraph, START, END
 
 load_dotenv()
 
-OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
 DOC_DIR = Path("documents")
 COLLECTION_NAME = "rag_docs"
 CHUNK_SIZE = 500
 CHUNK_OVERLAP = 50
 TOP_K = 4
 
+# kind: "openai" = OpenAI-compatible API, "google" / "anthropic" = native SDK
+PROVIDERS = {
+    "OpenAI": {"secret": "OPENAI_API_KEY", "kind": "openai",
+               "model": "gpt-4o-mini", "base_url": ""},
+    "Google Gemini": {"secret": "GOOGLE_API_KEY", "kind": "google",
+                      "model": "gemini-2.5-flash", "base_url": ""},
+    "Anthropic Claude": {"secret": "ANTHROPIC_API_KEY", "kind": "anthropic",
+                         "model": "claude-sonnet-4-5", "base_url": ""},
+    "DeepSeek": {"secret": "DEEPSEEK_API_KEY", "kind": "openai",
+                 "model": "deepseek-chat", "base_url": "https://api.deepseek.com"},
+    "NVIDIA": {"secret": "NVIDIA_API_KEY", "kind": "openai",
+               "model": "nvidia/llama-3.1-nemotron-70b-instruct",
+               "base_url": "https://integrate.api.nvidia.com/v1"},
+    "Custom (OpenAI-compatible)": {"secret": "CUSTOM_API_KEY", "kind": "openai",
+                                   "model": "", "base_url": ""},
+}
 
-def get_api_key():
-    """Streamlit Secrets se key lo, na mile to .env (local) se."""
+
+def get_secret(name):
+    """Streamlit Secrets se lo, na mile to .env / environment se."""
     try:
-        key = st.secrets["OPENAI_API_KEY"]
+        value = st.secrets[name]
     except Exception:
-        key = None
-    return key or os.getenv("OPENAI_API_KEY")
+        value = None
+    return value or os.getenv(name)
+
+
+@st.cache_resource(show_spinner="Embedding model load ho raha hai...")
+def get_embeddings():
+    """Embeddings local chalte hain (API key nahi chahiye), isliye koi bhi chat provider chal sakta hai."""
+    from langchain_community.embeddings import FastEmbedEmbeddings
+    return FastEmbedEmbeddings(model_name="BAAI/bge-small-en-v1.5")
+
+
+def build_llm(cfg, api_key, model, base_url):
+    if cfg["kind"] == "google":
+        from langchain_google_genai import ChatGoogleGenerativeAI
+        return ChatGoogleGenerativeAI(model=model, temperature=0, google_api_key=api_key)
+    if cfg["kind"] == "anthropic":
+        from langchain_anthropic import ChatAnthropic
+        return ChatAnthropic(model=model, temperature=0, api_key=api_key)
+    from langchain_openai import ChatOpenAI
+    kwargs = {"model": model, "temperature": 0, "api_key": api_key}
+    if base_url:
+        kwargs["base_url"] = base_url
+    return ChatOpenAI(**kwargs)
 
 
 class AgentState(TypedDict):
@@ -62,28 +98,18 @@ def load_documents(doc_dir: Path) -> List[Document]:
 
 
 def build_vectorstore():
-    api_key = get_api_key()
-    if not api_key:
-        st.error("OPENAI_API_KEY nahi mili. Streamlit Secrets mein key daalo.")
-        return None
-
     DOC_DIR.mkdir(exist_ok=True)
     docs = load_documents(DOC_DIR)
     if not docs:
         return None
-
     splitter = RecursiveCharacterTextSplitter(chunk_size=CHUNK_SIZE,
                                               chunk_overlap=CHUNK_OVERLAP)
     chunks = splitter.split_documents(docs)
-    embeddings = OpenAIEmbeddings(model="text-embedding-3-small", api_key=api_key)
     # In-memory Chroma: har build fresh hota hai, duplicate chunks nahi bante
-    return Chroma.from_documents(chunks, embeddings, collection_name=COLLECTION_NAME)
+    return Chroma.from_documents(chunks, get_embeddings(), collection_name=COLLECTION_NAME)
 
 
-def make_graph(vs):
-    api_key = get_api_key()
-    llm = ChatOpenAI(model=OPENAI_MODEL, temperature=0, api_key=api_key)
-
+def make_graph(vs, llm):
     def retrieve(state: AgentState):
         docs = vs.similarity_search(state["question"], k=TOP_K)
         return {
@@ -111,6 +137,34 @@ def make_graph(vs):
     return graph.compile()
 
 
+def sidebar_model_picker():
+    """Sidebar mein provider, key, model aur (zaroorat ho to) base URL. Key sirf session mein rehti hai."""
+    st.header("Model")
+    name = st.selectbox("Provider", list(PROVIDERS), key="provider")
+    cfg = PROVIDERS[name]
+
+    api_key = st.text_input("API key", value=get_secret(cfg["secret"]) or "",
+                            type="password", key=f"key_{name}")
+    model = st.text_input("Model name", value=cfg["model"], key=f"model_{name}")
+
+    base_url = cfg["base_url"]
+    if name.startswith("Custom"):
+        base_url = st.text_input("Base URL (jaise https://api.moonshot.ai/v1)",
+                                 key="custom_base_url")
+
+    llm = None
+    if api_key and model:
+        try:
+            llm = build_llm(cfg, api_key.strip(), model.strip(), base_url.strip())
+        except Exception as e:
+            st.error(f"Model set nahi ho paaya: {e}")
+    else:
+        st.info("Key aur model naam daalo.")
+
+    st.caption("Key kahin save nahi hoti, sirf is browser session mein rehti hai.")
+    return name, llm
+
+
 def main():
     st.set_page_config(page_title="RAG Agent", page_icon="🤖")
     st.title("RAG + Agent Question Answerer")
@@ -123,6 +177,8 @@ def main():
         st.session_state.indexed = set()
 
     with st.sidebar:
+        provider_name, llm = sidebar_model_picker()
+        st.divider()
         st.header("Documents")
         uploaded = st.file_uploader("txt, md ya PDF upload karo",
                                     type=["txt", "md", "pdf"],
@@ -135,6 +191,8 @@ def main():
                 st.session_state.indexed.add(u.name)
             with st.spinner("Index ban raha hai..."):
                 st.session_state.vectorstore = build_vectorstore()
+
+    st.caption(f"Provider: {provider_name}")
 
     for q, a, src in st.session_state.history:
         with st.chat_message("user"):
@@ -154,21 +212,28 @@ def main():
         vs = st.session_state.vectorstore
         sources = []
         with st.chat_message("assistant"):
-            if vs is None:
+            if llm is None:
+                answer = "Sidebar mein API key aur model naam daalo."
+                st.warning(answer)
+            elif vs is None:
                 answer = "Koi document load nahi hai. Pehle sidebar se files upload karo."
                 st.warning(answer)
             else:
-                with st.spinner("Soch raha hoon..."):
-                    graph = make_graph(vs)
-                    result = graph.invoke({"question": prompt, "answer": "",
-                                           "sources": [], "context": []})
-                answer = result["answer"]
-                sources = result["sources"]
-                st.markdown(answer)
-                if sources:
-                    with st.expander("Sources"):
-                        for s in sources:
-                            st.caption(s["content"])
+                try:
+                    with st.spinner("Soch raha hoon..."):
+                        graph = make_graph(vs, llm)
+                        result = graph.invoke({"question": prompt, "answer": "",
+                                               "sources": [], "context": []})
+                    answer = result["answer"]
+                    sources = result["sources"]
+                    st.markdown(answer)
+                    if sources:
+                        with st.expander("Sources"):
+                            for s in sources:
+                                st.caption(s["content"])
+                except Exception as e:
+                    answer = f"Error aaya: {e}"
+                    st.error(answer)
 
         st.session_state.history.append((prompt, answer, sources))
 

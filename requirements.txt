@@ -4,7 +4,10 @@ pypdf
 langchain-core
 langchain-community
 langchain-openai
+langchain-google-genai
+langchain-anthropic
 langchain-text-splitters
 langgraph
 chromadb
+fastembed
 openai
