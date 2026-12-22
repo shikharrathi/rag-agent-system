@@ -9,5 +9,5 @@ langchain-anthropic
 langchain-text-splitters
 langgraph
 chromadb
-fastembed
+scikit-learn
 openai

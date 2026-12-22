@@ -8,6 +8,8 @@ from pypdf import PdfReader
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_community.vectorstores import Chroma
+from langchain_core.embeddings import Embeddings
+from sklearn.feature_extraction.text import HashingVectorizer
 from langgraph.graph import StateGraph, START, END
 
 load_dotenv()
@@ -45,11 +47,32 @@ def get_secret(name):
     return value or os.getenv(name)
 
 
-@st.cache_resource(show_spinner="Embedding model load ho raha hai...")
+class HashingEmbeddings(Embeddings):
+    """Bina model download ke, local embeddings (scikit-learn HashingVectorizer).
+    Koi bhi chat provider chale, embeddings ke liye koi key ya model nahi chahiye.
+    Ye keyword based hai, to semantic search kuch kam accurate hai."""
+
+    def __init__(self, n_features: int = 4096):
+        self.vectorizer = HashingVectorizer(
+            n_features=n_features,
+            ngram_range=(1, 2),
+            alternate_sign=False,
+            norm="l2",
+        )
+
+    def _embed(self, texts):
+        return self.vectorizer.transform(texts).toarray().tolist()
+
+    def embed_documents(self, texts):
+        return self._embed(texts)
+
+    def embed_query(self, text):
+        return self._embed([text])[0]
+
+
+@st.cache_resource
 def get_embeddings():
-    """Embeddings local chalte hain (API key nahi chahiye), isliye koi bhi chat provider chal sakta hai."""
-    from langchain_community.embeddings import FastEmbedEmbeddings
-    return FastEmbedEmbeddings(model_name="BAAI/bge-small-en-v1.5")
+    return HashingEmbeddings()
 
 
 def build_llm(cfg, api_key, model, base_url):
