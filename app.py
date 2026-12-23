@@ -1,3 +1,4 @@
+import base64
 import os
 from pathlib import Path
 from typing import List
@@ -278,13 +279,10 @@ def chat_view(provider_name, llm, model):
         with st.chat_message("user"):
             st.markdown(q)
         with st.chat_message("assistant"):
-            render_rich_answer(a)
+            render_rich_answer(a, key_prefix=f"h{i}")
             if i in st.session_state.get("chat_images", {}):
                 img_data, img_mime = st.session_state.chat_images[i]
-                st.image(img_data, use_container_width=True)
-                st.download_button("Download image", img_data,
-                                   file_name=f"image_{i+1}.{'jpg' if 'jpeg' in img_mime else 'png'}",
-                                   mime=img_mime, key=f"hist_dl_{i}")
+                show_image(img_data, img_mime, f"image_{i+1}.{'jpg' if 'jpeg' in img_mime else 'png'}")
             if src:
                 with st.expander("Sources"):
                     for s in src:
@@ -310,7 +308,7 @@ def chat_view(provider_name, llm, model):
                     with st.spinner("Thinking..."):
                         answer, sources = answer_question(
                             llm, st.session_state.vectorstore, prompt, st.session_state.history)
-                    render_rich_answer(answer)
+                    render_rich_answer(answer, key_prefix="live")
                     if sources:
                         with st.expander("Sources"):
                             for s in sources:
@@ -436,6 +434,20 @@ def automation_view(llm):
             st.caption(line)
 
 
+def show_image(data, mime, filename, caption=None):
+    """Image dikhata hai, aur top-right corner mein chhota download button."""
+    b64 = base64.b64encode(data).decode("ascii")
+    st.markdown(
+        f'''<div style="position:relative;display:block;width:100%;">
+<img src="data:{mime};base64,{b64}" style="width:100%;display:block;border-radius:14px;"/>
+<a href="data:{mime};base64,{b64}" download="{filename}" style="position:absolute;top:10px;right:10px;background:rgba(20,20,19,0.78);color:#f1efe8;padding:4px 10px;border-radius:999px;font-size:12px;text-decoration:none;border:1px solid #33312d;">&#11015; Download</a>
+</div>''',
+        unsafe_allow_html=True,
+    )
+    if caption:
+        st.caption(caption)
+
+
 @st.cache_data(ttl=86400, show_spinner=False)
 def cached_image(prompt):
     """Same visual dobara bane to cache se aaye, chat reload par slow na ho."""
@@ -447,7 +459,7 @@ IMAGE_TAG = re.compile(r"\[IMAGE:\s*(.+?)\]", re.I)
 MAX_VISUALS = 2
 
 
-def render_rich_answer(text):
+def render_rich_answer(text, key_prefix="x"):
     """Answer ko text + inline images ke saath dikhata hai. [IMAGE: ...] tags ki jagah image aati hai."""
     pos = 0
     shown = 0
@@ -459,8 +471,8 @@ def render_rich_answer(text):
         if shown < MAX_VISUALS:
             shown += 1
             try:
-                data, _mime = cached_image(desc)
-                st.image(data, caption=desc, use_container_width=True)
+                data, mime = cached_image(desc)
+                show_image(data, mime, f"visual_{shown}.{'jpg' if 'jpeg' in mime else 'png'}", desc)
             except Exception as e:
                 st.caption(f"(Visual load nahi hua: {desc}) Error: {e}")
         pos = m.end()
@@ -496,7 +508,7 @@ def handle_image_chat(prompt):
                                                      get_secret("CLOUDFLARE_API_TOKEN"))
                 st.session_state.setdefault("chat_images", {})[idx] = (data, mime)
                 answer = f"Image: {text}"
-                st.image(data, use_container_width=True)
+                show_image(data, mime, f"image_{idx+1}.{'jpg' if 'jpeg' in mime else 'png'}")
             except Exception as e:
                 answer = f"Image nahi bani: {e}"
                 st.error(answer)
