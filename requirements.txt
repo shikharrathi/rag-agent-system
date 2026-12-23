@@ -11,3 +11,4 @@ langgraph
 chromadb
 scikit-learn
 openai
+requests

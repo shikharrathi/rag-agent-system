@@ -10,6 +10,9 @@ from langchain_core.embeddings import Embeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_community.vectorstores import Chroma
 from sklearn.feature_extraction.text import HashingVectorizer
+import difflib
+from automation.agent_core import propose_actions
+from automation.github_tools import check_path, get_file, put_file, GitHubError
 
 load_dotenv()
 
@@ -230,13 +233,7 @@ SUGGESTIONS = [
 ]
 
 
-def main():
-    st.set_page_config(page_title="AI Assistant", page_icon="✦",
-                       layout="centered", initial_sidebar_state="collapsed")
-    st.markdown(CSS, unsafe_allow_html=True)
-
-    provider_name, llm, model = load_llm()
-
+def chat_view(provider_name, llm, model):
     if "vectorstore" not in st.session_state:
         st.session_state.vectorstore = build_vectorstore()
     if "history" not in st.session_state:
@@ -310,6 +307,134 @@ def main():
                     st.error(answer)
 
         st.session_state.history.append((prompt, answer, sources))
+
+
+def automation_view(llm):
+    st.caption("AI plan banata hai. Tum approve karoge tab hi GitHub par commit hoga.")
+
+    admin_pw = get_secret("ADMIN_PASSWORD")
+    if not admin_pw:
+        st.error("ADMIN_PASSWORD Secrets mein set karo. Tab tak ye section lock rahega.")
+        return
+    if not st.session_state.get("auto_authed"):
+        pw = st.text_input("Admin password", type="password", key="auto_pw")
+        if st.button("Unlock", key="auto_unlock"):
+            if pw == admin_pw:
+                st.session_state.auto_authed = True
+                st.rerun()
+            st.error("Galat password.")
+        return
+
+    gh_token = get_secret("GITHUB_TOKEN")
+    repo = get_secret("GITHUB_REPO") or "shikharrathi/rag-agent-system"
+    if not gh_token:
+        st.error("GITHUB_TOKEN Secrets mein set karo.")
+        return
+    if llm is None:
+        st.error("Model set nahi hai. Secrets mein API key check karo.")
+        return
+
+    st.session_state.setdefault("auto_log", [])
+    task = st.text_area("Kya change karna hai?",
+                        placeholder="e.g. README mein deployment steps add karo",
+                        key="auto_task")
+
+    col1, col2 = st.columns([3, 1])
+    if col1.button("Propose changes", type="primary", use_container_width=True,
+                   key="auto_propose") and task.strip():
+        with st.spinner("Plan bana raha hoon..."):
+            try:
+                st.session_state.auto_plan = propose_actions(llm, task)
+                st.session_state.auto_decisions = {}
+            except Exception as e:
+                st.error(f"Model error: {e}")
+    if col2.button("Clear", use_container_width=True, key="auto_clear"):
+        st.session_state.pop("auto_plan", None)
+        st.session_state.pop("auto_decisions", None)
+
+    plan = st.session_state.get("auto_plan")
+    if not plan:
+        st.caption("Upar task likho aur Propose changes dabao.")
+        return
+
+    st.markdown(f"**Plan:** {plan.get('summary', '')}")
+    for q in plan.get("questions", []):
+        st.info(q)
+    actions = plan.get("actions", [])
+    if not actions:
+        st.caption("Model ne koi action propose nahi kiya.")
+
+    decisions = st.session_state.auto_decisions
+    for i, act in enumerate(actions):
+        with st.container(border=True):
+            # Permission gate: sirf allowed action type
+            if act.get("type") != "update_file":
+                st.error(f"Action type allowed nahi: {act.get('type')}")
+                continue
+            # Permission gate: sirf allowed paths
+            try:
+                path = check_path(act.get("path"))
+            except GitHubError as e:
+                st.error(str(e))
+                continue
+
+            new_content = act.get("content", "")
+            message = act.get("message") or f"Update {path}"
+            st.markdown(f"**{i+1}. Update `{path}`**")
+            st.caption(f"Commit message: {message}")
+
+            try:
+                current, _ = get_file(repo, path, gh_token)
+            except Exception as e:
+                st.error(f"GitHub se file nahi padh paaye: {e}")
+                continue
+            diff = "\n".join(difflib.unified_diff(
+                (current or "").splitlines(), new_content.splitlines(),
+                fromfile=f"{path} (current)", tofile=f"{path} (proposed)", lineterm=""))
+            with st.expander("Changes (diff)", expanded=True):
+                st.code(diff or "(koi change nahi)", language="diff")
+
+            state = decisions.get(i)
+            if state == "approved":
+                st.success("Committed.")
+            elif state == "rejected":
+                st.caption("Rejected.")
+            else:
+                a, b = st.columns(2)
+                # Permission gate: sirf click par commit
+                if a.button("Approve & commit", key=f"auto_ok_{i}", type="primary",
+                            use_container_width=True):
+                    try:
+                        url = put_file(repo, path, new_content, message, gh_token)
+                        decisions[i] = "approved"
+                        st.session_state.auto_log.append(f"APPROVED {path}: {url}")
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Commit fail hua: {e}")
+                if b.button("Reject", key=f"auto_no_{i}", use_container_width=True):
+                    decisions[i] = "rejected"
+                    st.session_state.auto_log.append(f"REJECTED {path}")
+                    st.rerun()
+
+    if st.session_state.auto_log:
+        st.divider()
+        st.markdown("**Activity log (is session ka)**")
+        for line in st.session_state.auto_log:
+            st.caption(line)
+
+
+def main():
+    st.set_page_config(page_title="AI Assistant", page_icon="✦",
+                       layout="centered", initial_sidebar_state="collapsed")
+    st.markdown(CSS, unsafe_allow_html=True)
+
+    provider_name, llm, model = load_llm()
+    mode = st.radio("Mode", ["Chat", "Automation"], horizontal=True,
+                    label_visibility="collapsed", key="mode")
+    if mode == "Chat":
+        chat_view(provider_name, llm, model)
+    else:
+        automation_view(llm)
 
 
 if __name__ == "__main__":
