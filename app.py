@@ -1,16 +1,15 @@
 import os
 from pathlib import Path
-from typing import TypedDict, List, Dict, Any
+from typing import List, Dict, Any
 
 import streamlit as st
 from dotenv import load_dotenv
 from pypdf import PdfReader
 from langchain_core.documents import Document
+from langchain_core.embeddings import Embeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_community.vectorstores import Chroma
-from langchain_core.embeddings import Embeddings
 from sklearn.feature_extraction.text import HashingVectorizer
-from langgraph.graph import StateGraph, START, END
 
 load_dotenv()
 
@@ -19,27 +18,35 @@ COLLECTION_NAME = "rag_docs"
 CHUNK_SIZE = 500
 CHUNK_OVERLAP = 50
 TOP_K = 4
+HISTORY_TURNS = 6
 
-# kind: "openai" = OpenAI-compatible API, "google" / "anthropic" = native SDK
+# ---------------------------------------------------------------
+# DEFAULT SETTINGS (yahan se permanent ho jata hai)
+# API key Streamlit Secrets mein rakho, yahan nahi.
+# kind: "openai" = OpenAI-compatible, "google", "anthropic"
+# ---------------------------------------------------------------
+DEFAULT_PROVIDER = "Groq"
+
 PROVIDERS = {
+    "Groq": {"secret": "GROQ_API_KEY", "kind": "openai",
+             "model": "openai/gpt-oss-20b",
+             "base_url": "https://api.groq.com/openai/v1"},
     "OpenAI": {"secret": "OPENAI_API_KEY", "kind": "openai",
                "model": "gpt-4o-mini", "base_url": ""},
     "Google Gemini": {"secret": "GOOGLE_API_KEY", "kind": "google",
-                      "model": "gemini-2.5-flash", "base_url": ""},
+                      "model": "gemini-3.5-flash-lite", "base_url": ""},
     "Anthropic Claude": {"secret": "ANTHROPIC_API_KEY", "kind": "anthropic",
                          "model": "claude-sonnet-4-5", "base_url": ""},
     "DeepSeek": {"secret": "DEEPSEEK_API_KEY", "kind": "openai",
                  "model": "deepseek-chat", "base_url": "https://api.deepseek.com"},
     "NVIDIA": {"secret": "NVIDIA_API_KEY", "kind": "openai",
-               "model": "nvidia/llama-3.1-nemotron-70b-instruct",
-               "base_url": "https://integrate.api.nvidia.com/v1"},
+               "model": "", "base_url": "https://integrate.api.nvidia.com/v1"},
     "Custom (OpenAI-compatible)": {"secret": "CUSTOM_API_KEY", "kind": "openai",
                                    "model": "", "base_url": ""},
 }
 
 
 def get_secret(name):
-    """Streamlit Secrets se lo, na mile to .env / environment se."""
     try:
         value = st.secrets[name]
     except Exception:
@@ -48,17 +55,12 @@ def get_secret(name):
 
 
 class HashingEmbeddings(Embeddings):
-    """Bina model download ke, local embeddings (scikit-learn HashingVectorizer).
-    Koi bhi chat provider chale, embeddings ke liye koi key ya model nahi chahiye.
-    Ye keyword based hai, to semantic search kuch kam accurate hai."""
+    """Local embeddings, koi model download ya extra key nahi."""
 
     def __init__(self, n_features: int = 4096):
         self.vectorizer = HashingVectorizer(
-            n_features=n_features,
-            ngram_range=(1, 2),
-            alternate_sign=False,
-            norm="l2",
-        )
+            n_features=n_features, ngram_range=(1, 2),
+            alternate_sign=False, norm="l2")
 
     def _embed(self, texts):
         return self.vectorizer.transform(texts).toarray().tolist()
@@ -89,11 +91,10 @@ def build_llm(cfg, api_key, model, base_url):
     return ChatOpenAI(**kwargs)
 
 
-class AgentState(TypedDict):
-    question: str
-    answer: str
-    sources: List[Dict[str, Any]]
-    context: List[str]
+def to_text(content):
+    if isinstance(content, list):
+        return "".join(p.get("text", "") if isinstance(p, dict) else str(p) for p in content)
+    return str(content)
 
 
 def load_documents(doc_dir: Path) -> List[Document]:
@@ -128,42 +129,31 @@ def build_vectorstore():
     splitter = RecursiveCharacterTextSplitter(chunk_size=CHUNK_SIZE,
                                               chunk_overlap=CHUNK_OVERLAP)
     chunks = splitter.split_documents(docs)
-    # In-memory Chroma: har build fresh hota hai, duplicate chunks nahi bante
     return Chroma.from_documents(chunks, get_embeddings(), collection_name=COLLECTION_NAME)
 
 
-def make_graph(vs, llm):
-    def retrieve(state: AgentState):
-        docs = vs.similarity_search(state["question"], k=TOP_K)
-        return {
-            "context": [d.page_content for d in docs],
-            "sources": [{"content": d.page_content[:200] + "...",
-                         "metadata": d.metadata} for d in docs],
-        }
-
-    def think(state: AgentState):
-        ctx = "\n\n".join(state["context"]) if state["context"] else "No context retrieved."
-        prompt = (
-            "Answer the question using ONLY the context below.\n"
-            "If the answer is not in the context, say \"I couldn't find this in the documents.\"\n\n"
-            f"Context:\n{ctx}\n\nQuestion: {state['question']}"
-        )
-        response = llm.invoke(prompt)
-        return {"answer": response.content}
-
-    graph = StateGraph(AgentState)
-    graph.add_node("retrieve", retrieve)
-    graph.add_node("think", think)
-    graph.add_edge(START, "retrieve")
-    graph.add_edge("retrieve", "think")
-    graph.add_edge("think", END)
-    return graph.compile()
+def answer_question(llm, vs, question, history):
+    docs = vs.similarity_search(question, k=TOP_K) if vs is not None else []
+    context = "\n\n".join(d.page_content for d in docs)
+    past = "\n".join(f"User: {q}\nAssistant: {a}" for q, a, _ in history[-HISTORY_TURNS:])
+    prompt = (
+        "Tum ek helpful AI assistant ho. Jis bhasha mein user pooche, usi mein jawab do.\n"
+        "Neeche user ke documents ka context diya hai. Agar sawaal us context se related ho, "
+        "to usi ke hisaab se jawab do. Agar related na ho, to apne general knowledge se "
+        "poori madad karo.\n\n"
+        f"Documents context:\n{context or 'Koi document load nahi hai.'}\n\n"
+        f"Pichli baatein:\n{past or 'Nahi.'}\n\n"
+        f"User ka sawaal: {question}"
+    )
+    response = llm.invoke(prompt)
+    sources = [{"content": d.page_content[:200] + "...", "metadata": d.metadata} for d in docs]
+    return to_text(response.content), sources
 
 
 def sidebar_model_picker():
-    """Sidebar mein provider, key, model aur (zaroorat ho to) base URL. Key sirf session mein rehti hai."""
     st.header("Model")
-    name = st.selectbox("Provider", list(PROVIDERS), key="provider")
+    names = list(PROVIDERS)
+    name = st.selectbox("Provider", names, index=names.index(DEFAULT_PROVIDER), key="provider")
     cfg = PROVIDERS[name]
 
     api_key = st.text_input("API key", value=get_secret(cfg["secret"]) or "",
@@ -171,26 +161,23 @@ def sidebar_model_picker():
     model = st.text_input("Model name", value=cfg["model"], key=f"model_{name}")
 
     base_url = cfg["base_url"]
-    if name.startswith("Custom"):
-        base_url = st.text_input("Base URL (jaise https://api.moonshot.ai/v1)",
-                                 key="custom_base_url")
+    if cfg["kind"] == "openai":
+        base_url = st.text_input("Base URL", value=cfg["base_url"], key=f"url_{name}")
 
     llm = None
-    if api_key and model:
+    if api_key.strip() and model.strip():
         try:
             llm = build_llm(cfg, api_key.strip(), model.strip(), base_url.strip())
         except Exception as e:
             st.error(f"Model set nahi ho paaya: {e}")
     else:
-        st.info("Key aur model naam daalo.")
-
-    st.caption("Key kahin save nahi hoti, sirf is browser session mein rehti hai.")
+        st.info("API key aur model naam daalo.")
     return name, llm
 
 
 def main():
-    st.set_page_config(page_title="RAG Agent", page_icon="🤖")
-    st.title("RAG + Agent Question Answerer")
+    st.set_page_config(page_title="AI Assistant", page_icon="🤖")
+    st.title("AI Assistant")
 
     if "vectorstore" not in st.session_state:
         st.session_state.vectorstore = build_vectorstore()
@@ -203,8 +190,9 @@ def main():
         provider_name, llm = sidebar_model_picker()
         st.divider()
         st.header("Documents")
-        uploaded = st.file_uploader("txt, md ya PDF upload karo",
-                                    type=["txt", "md", "pdf"],
+        st.caption("Jo files `documents/` folder mein hain, wo apne aap load hoti hain. "
+                   "Yahan upload karoge to wo is session ke liye add ho jaayengi.")
+        uploaded = st.file_uploader("txt, md ya PDF", type=["txt", "md", "pdf"],
                                     accept_multiple_files=True)
         new_files = [u for u in (uploaded or []) if u.name not in st.session_state.indexed]
         if new_files:
@@ -223,35 +211,28 @@ def main():
         with st.chat_message("assistant"):
             st.markdown(a)
             if src:
-                with st.expander("Sources"):
+                with st.expander("Documents se sources"):
                     for s in src:
                         st.caption(s["content"])
 
-    prompt = st.chat_input("Sawaal poocho:")
+    prompt = st.chat_input("Kuch bhi poocho...")
     if prompt:
         with st.chat_message("user"):
             st.markdown(prompt)
 
-        vs = st.session_state.vectorstore
         sources = []
         with st.chat_message("assistant"):
             if llm is None:
-                answer = "Sidebar mein API key aur model naam daalo."
-                st.warning(answer)
-            elif vs is None:
-                answer = "Koi document load nahi hai. Pehle sidebar se files upload karo."
+                answer = "Sidebar mein API key aur model naam check karo."
                 st.warning(answer)
             else:
                 try:
                     with st.spinner("Soch raha hoon..."):
-                        graph = make_graph(vs, llm)
-                        result = graph.invoke({"question": prompt, "answer": "",
-                                               "sources": [], "context": []})
-                    answer = result["answer"]
-                    sources = result["sources"]
+                        answer, sources = answer_question(
+                            llm, st.session_state.vectorstore, prompt, st.session_state.history)
                     st.markdown(answer)
                     if sources:
-                        with st.expander("Sources"):
+                        with st.expander("Documents se sources"):
                             for s in sources:
                                 st.caption(s["content"])
                 except Exception as e:
