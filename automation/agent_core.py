@@ -15,6 +15,8 @@ Return ONLY valid JSON, with no markdown and no extra text, in this exact shape:
 {"summary": "short plain-English explanation", "questions": ["optional question"],
  "actions": [{"type": "update_file", "path": "README.md", "message": "commit message",
    "content": "FULL new file content"}]}
+7. Inside JSON strings, escape every newline as \\n and every double quote as \\".
+8. Keep each file's full content under 150 lines. If it would be longer, propose only a small, safe change.
 Reply in English."""
 
 
@@ -28,8 +30,15 @@ def _parse_json(text):
     text = text.strip()
     start, end = text.find("{"), text.rfind("}")
     if start == -1 or end == -1:
-        raise ValueError("Model ne valid JSON nahi diya.")
-    return json.loads(text[start:end + 1])
+        raise ValueError("Model ne valid JSON nahi diya. Task ko chhota karke dobara try karo.")
+    try:
+        # strict=False: newlines jaise control characters ko allow karta hai
+        return json.loads(text[start:end + 1], strict=False)
+    except json.JSONDecodeError as e:
+        raise ValueError(
+            "Model ka jawab adhoora ya galat format mein aaya (file bahut badi thi ho sakti hai). "
+            "Task ko chhota karke dobara 'Propose changes' dabao."
+        ) from e
 
 
 def propose_actions(llm, task):
