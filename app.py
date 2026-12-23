@@ -478,7 +478,7 @@ IMAGE_KEYWORDS = [
 
 def is_image_request(text):
     t = text.strip().lower()
-    if t.startswith(("/image", "/img")):
+    if t.startswith(("/image", "/img", "image ", "image:", "draw ", "photo of ", "picture of ")):
         return True
     return any(k in t for k in IMAGE_KEYWORDS)
 
