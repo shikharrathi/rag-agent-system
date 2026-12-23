@@ -1,6 +1,6 @@
 import os
 from pathlib import Path
-from typing import List, Dict, Any
+from typing import List
 
 import streamlit as st
 from dotenv import load_dotenv
@@ -21,9 +21,9 @@ TOP_K = 4
 HISTORY_TURNS = 6
 
 # ---------------------------------------------------------------
-# DEFAULT SETTINGS (yahan se permanent ho jata hai)
-# API key Streamlit Secrets mein rakho, yahan nahi.
-# kind: "openai" = OpenAI-compatible, "google", "anthropic"
+# Defaults. Asli values Streamlit Secrets mein rakho (sirf owner dekh sakta hai):
+#   GROQ_API_KEY (ya jo provider ki key ho)
+#   optional: PROVIDER, MODEL_NAME, BASE_URL
 # ---------------------------------------------------------------
 DEFAULT_PROVIDER = "Groq"
 
@@ -39,11 +39,21 @@ PROVIDERS = {
                          "model": "claude-sonnet-4-5", "base_url": ""},
     "DeepSeek": {"secret": "DEEPSEEK_API_KEY", "kind": "openai",
                  "model": "deepseek-chat", "base_url": "https://api.deepseek.com"},
-    "NVIDIA": {"secret": "NVIDIA_API_KEY", "kind": "openai",
-               "model": "", "base_url": "https://integrate.api.nvidia.com/v1"},
-    "Custom (OpenAI-compatible)": {"secret": "CUSTOM_API_KEY", "kind": "openai",
-                                   "model": "", "base_url": ""},
 }
+
+CSS = """
+<style>
+#MainMenu, footer {visibility: hidden;}
+.block-container {padding-top: 1rem; padding-bottom: 5rem; max-width: 820px;}
+h3 {margin: 0 0 0.1rem 0;}
+[data-testid="stChatMessage"] {padding: 0.3rem 0;}
+[data-testid="stExpander"] {margin-bottom: 0.4rem;}
+@media (max-width: 640px) {
+  .block-container {padding-left: 0.7rem; padding-right: 0.7rem;}
+  [data-testid="stChatMessage"] p {font-size: 0.95rem; line-height: 1.45;}
+}
+</style>
+"""
 
 
 def get_secret(name):
@@ -77,11 +87,11 @@ def get_embeddings():
     return HashingEmbeddings()
 
 
-def build_llm(cfg, api_key, model, base_url):
-    if cfg["kind"] == "google":
+def build_llm(kind, api_key, model, base_url):
+    if kind == "google":
         from langchain_google_genai import ChatGoogleGenerativeAI
         return ChatGoogleGenerativeAI(model=model, temperature=0, google_api_key=api_key)
-    if cfg["kind"] == "anthropic":
+    if kind == "anthropic":
         from langchain_anthropic import ChatAnthropic
         return ChatAnthropic(model=model, temperature=0, api_key=api_key)
     from langchain_openai import ChatOpenAI
@@ -89,6 +99,21 @@ def build_llm(cfg, api_key, model, base_url):
     if base_url:
         kwargs["base_url"] = base_url
     return ChatOpenAI(**kwargs)
+
+
+def load_llm():
+    """Sab kuch Secrets se (ya defaults se). UI mein kuch nahi dikhta."""
+    name = get_secret("PROVIDER") or DEFAULT_PROVIDER
+    cfg = PROVIDERS.get(name, PROVIDERS[DEFAULT_PROVIDER])
+    api_key = get_secret(cfg["secret"])
+    model = get_secret("MODEL_NAME") or cfg["model"]
+    base_url = get_secret("BASE_URL") or cfg["base_url"]
+    if not api_key or not model:
+        return name, None, model
+    try:
+        return name, build_llm(cfg["kind"], api_key, model, base_url), model
+    except Exception:
+        return name, None, model
 
 
 def to_text(content):
@@ -150,34 +175,14 @@ def answer_question(llm, vs, question, history):
     return to_text(response.content), sources
 
 
-def sidebar_model_picker():
-    st.header("Model")
-    names = list(PROVIDERS)
-    name = st.selectbox("Provider", names, index=names.index(DEFAULT_PROVIDER), key="provider")
-    cfg = PROVIDERS[name]
-
-    api_key = st.text_input("API key", value=get_secret(cfg["secret"]) or "",
-                            type="password", key=f"key_{name}")
-    model = st.text_input("Model name", value=cfg["model"], key=f"model_{name}")
-
-    base_url = cfg["base_url"]
-    if cfg["kind"] == "openai":
-        base_url = st.text_input("Base URL", value=cfg["base_url"], key=f"url_{name}")
-
-    llm = None
-    if api_key.strip() and model.strip():
-        try:
-            llm = build_llm(cfg, api_key.strip(), model.strip(), base_url.strip())
-        except Exception as e:
-            st.error(f"Model set nahi ho paaya: {e}")
-    else:
-        st.info("API key aur model naam daalo.")
-    return name, llm
-
-
 def main():
-    st.set_page_config(page_title="AI Assistant", page_icon="🤖")
-    st.title("AI Assistant")
+    st.set_page_config(page_title="AI Assistant", page_icon="🤖",
+                       layout="centered", initial_sidebar_state="collapsed")
+    st.markdown(CSS, unsafe_allow_html=True)
+
+    provider_name, llm, model = load_llm()
+    st.markdown("### 🤖 AI Assistant")
+    st.caption(f"{provider_name} · {model}")
 
     if "vectorstore" not in st.session_state:
         st.session_state.vectorstore = build_vectorstore()
@@ -186,12 +191,11 @@ def main():
     if "indexed" not in st.session_state:
         st.session_state.indexed = set()
 
-    with st.sidebar:
-        provider_name, llm = sidebar_model_picker()
-        st.divider()
-        st.header("Documents")
-        st.caption("Jo files `documents/` folder mein hain, wo apne aap load hoti hain. "
-                   "Yahan upload karoge to wo is session ke liye add ho jaayengi.")
+    if llm is None:
+        st.error("Setup incomplete. Owner: Streamlit Secrets mein API key daalo.")
+
+    with st.expander("📄 Documents (optional)"):
+        st.caption("Files `documents/` folder se apne aap load hoti hain. Yahan upload karne se wo is session mein add ho jaati hain.")
         uploaded = st.file_uploader("txt, md ya PDF", type=["txt", "md", "pdf"],
                                     accept_multiple_files=True)
         new_files = [u for u in (uploaded or []) if u.name not in st.session_state.indexed]
@@ -203,15 +207,13 @@ def main():
             with st.spinner("Index ban raha hai..."):
                 st.session_state.vectorstore = build_vectorstore()
 
-    st.caption(f"Provider: {provider_name}")
-
     for q, a, src in st.session_state.history:
         with st.chat_message("user"):
             st.markdown(q)
         with st.chat_message("assistant"):
             st.markdown(a)
             if src:
-                with st.expander("Documents se sources"):
+                with st.expander("Sources"):
                     for s in src:
                         st.caption(s["content"])
 
@@ -223,7 +225,7 @@ def main():
         sources = []
         with st.chat_message("assistant"):
             if llm is None:
-                answer = "Sidebar mein API key aur model naam check karo."
+                answer = "Abhi jawab nahi de sakta. Thodi der baad try karo."
                 st.warning(answer)
             else:
                 try:
@@ -232,7 +234,7 @@ def main():
                             llm, st.session_state.vectorstore, prompt, st.session_state.history)
                     st.markdown(answer)
                     if sources:
-                        with st.expander("Documents se sources"):
+                        with st.expander("Sources"):
                             for s in sources:
                                 st.caption(s["content"])
                 except Exception as e:
