@@ -43,14 +43,62 @@ PROVIDERS = {
 
 CSS = """
 <style>
-#MainMenu, footer {visibility: hidden;}
-.block-container {padding-top: 1rem; padding-bottom: 5rem; max-width: 820px;}
-h3 {margin: 0 0 0.1rem 0;}
-[data-testid="stChatMessage"] {padding: 0.3rem 0;}
-[data-testid="stExpander"] {margin-bottom: 0.4rem;}
+:root {
+  --bg: #161614;
+  --panel: #22211f;
+  --text: #f1efe8;
+  --muted: #9c978d;
+  --accent: #d97757;
+  --border: #33312d;
+}
+html, body, .stApp, [data-testid="stAppViewContainer"] {
+  background: var(--bg) !important;
+  color: var(--text) !important;
+  font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+#MainMenu, footer, [data-testid="stToolbar"], [data-testid="stDecoration"],
+[data-testid="stStatusWidget"] { display: none !important; }
+header[data-testid="stHeader"] { background: transparent !important; }
+.block-container { max-width: 760px; padding-top: 2.2rem; padding-bottom: 7rem; }
+.stMarkdown, .stMarkdown p, .stMarkdown li, .stCaption, label, p { color: var(--text); }
+.stCaption, [data-testid="stCaptionContainer"] { color: var(--muted) !important; }
+
+.hero { text-align: center; margin: 7vh 0 1.8rem; }
+.hero h1 { font-size: 2.2rem; font-weight: 500; letter-spacing: -0.01em; margin: 0; }
+.hero h1 span { color: var(--accent); }
+.hero p { color: var(--muted); margin-top: 0.5rem; font-size: 0.98rem; }
+
+.stButton > button {
+  border-radius: 999px; background: var(--panel); color: var(--text);
+  border: 1px solid var(--border); font-size: 0.85rem; padding: 0.45rem 0.9rem;
+  width: 100%; white-space: normal; line-height: 1.25; min-height: 2.6rem;
+}
+.stButton > button:hover { border-color: var(--accent); color: var(--accent); }
+
+[data-testid="stChatInput"] {
+  background: var(--panel) !important; border: 1px solid var(--border) !important;
+  border-radius: 18px !important; box-shadow: 0 8px 30px rgba(0,0,0,0.25);
+}
+[data-testid="stChatInput"] textarea { color: var(--text) !important; background: transparent !important; }
+[data-testid="stChatInput"] textarea::placeholder { color: var(--muted) !important; }
+[data-testid="stChatInput"] button { color: var(--accent) !important; }
+
+[data-testid="stChatMessage"] { background: transparent; padding: 0.35rem 0; }
+[data-testid="stExpander"] {
+  background: var(--panel); border: 1px solid var(--border) !important; border-radius: 14px;
+}
+[data-testid="stExpander"] summary, [data-testid="stExpander"] p { color: var(--text) !important; }
+[data-testid="stFileUploader"] section {
+  background: var(--bg) !important; border: 1px dashed var(--border) !important; border-radius: 12px;
+}
+[data-testid="stAlert"] { border-radius: 12px; }
+
 @media (max-width: 640px) {
-  .block-container {padding-left: 0.7rem; padding-right: 0.7rem;}
-  [data-testid="stChatMessage"] p {font-size: 0.95rem; line-height: 1.45;}
+  .block-container { padding-left: 0.8rem; padding-right: 0.8rem; padding-top: 1.2rem; }
+  .hero { margin: 4vh 0 1.2rem; }
+  .hero h1 { font-size: 1.7rem; }
+  .stButton > button { font-size: 0.8rem; }
+  [data-testid="stChatMessage"] p { font-size: 0.95rem; line-height: 1.5; }
 }
 </style>
 """
@@ -175,14 +223,19 @@ def answer_question(llm, vs, question, history):
     return to_text(response.content), sources
 
 
+SUGGESTIONS = [
+    "Summarize my documents",
+    "Explain the RAG pipeline",
+    "Write a short poem about the sea",
+]
+
+
 def main():
-    st.set_page_config(page_title="AI Assistant", page_icon="🤖",
+    st.set_page_config(page_title="AI Assistant", page_icon="✦",
                        layout="centered", initial_sidebar_state="collapsed")
     st.markdown(CSS, unsafe_allow_html=True)
 
     provider_name, llm, model = load_llm()
-    st.markdown("### 🤖 AI Assistant")
-    st.caption(f"{provider_name} · {model}")
 
     if "vectorstore" not in st.session_state:
         st.session_state.vectorstore = build_vectorstore()
@@ -194,7 +247,21 @@ def main():
     if llm is None:
         st.error("Setup incomplete. Owner: Streamlit Secrets mein API key daalo.")
 
-    with st.expander("📄 Documents (optional)"):
+    clicked = None
+    if not st.session_state.history:
+        st.markdown(
+            '<div class="hero"><h1>What can I <span>help</span> you with?</h1>'
+            '<p>Ask anything, or chat about your documents.</p></div>',
+            unsafe_allow_html=True)
+        cols = st.columns(len(SUGGESTIONS))
+        for col, text in zip(cols, SUGGESTIONS):
+            with col:
+                if st.button(text, key=f"chip_{text}", use_container_width=True):
+                    clicked = text
+
+    st.caption(f"{provider_name} · {model}")
+
+    with st.expander("Documents (optional)"):
         st.caption("Files `documents/` folder se apne aap load hoti hain. Yahan upload karne se wo is session mein add ho jaati hain.")
         uploaded = st.file_uploader("txt, md ya PDF", type=["txt", "md", "pdf"],
                                     accept_multiple_files=True)
@@ -217,7 +284,8 @@ def main():
                     for s in src:
                         st.caption(s["content"])
 
-    prompt = st.chat_input("Kuch bhi poocho...")
+    typed = st.chat_input("Ask anything...")
+    prompt = typed or clicked
     if prompt:
         with st.chat_message("user"):
             st.markdown(prompt)
@@ -229,7 +297,7 @@ def main():
                 st.warning(answer)
             else:
                 try:
-                    with st.spinner("Soch raha hoon..."):
+                    with st.spinner("Thinking..."):
                         answer, sources = answer_question(
                             llm, st.session_state.vectorstore, prompt, st.session_state.history)
                     st.markdown(answer)
