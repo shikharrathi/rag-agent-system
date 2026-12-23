@@ -137,13 +137,13 @@ def answer_question(llm, vs, question, history):
     context = "\n\n".join(d.page_content for d in docs)
     past = "\n".join(f"User: {q}\nAssistant: {a}" for q, a, _ in history[-HISTORY_TURNS:])
     prompt = (
-        "Tum ek helpful AI assistant ho. Jis bhasha mein user pooche, usi mein jawab do.\n"
-        "Neeche user ke documents ka context diya hai. Agar sawaal us context se related ho, "
-        "to usi ke hisaab se jawab do. Agar related na ho, to apne general knowledge se "
-        "poori madad karo.\n\n"
-        f"Documents context:\n{context or 'Koi document load nahi hai.'}\n\n"
-        f"Pichli baatein:\n{past or 'Nahi.'}\n\n"
-        f"User ka sawaal: {question}"
+        "You are a helpful AI assistant. Always answer in English only, even if the "
+        "user writes in Hindi or Hinglish. Do not use Hindi in your answers.\n"
+        "Below is context from the user's documents. If the question is related to it, "
+        "answer using that context. If it is not related, answer from your general knowledge.\n\n"
+        f"Documents context:\n{context or 'No documents are loaded.'}\n\n"
+        f"Previous conversation:\n{past or 'None.'}\n\n"
+        f"User question: {question}"
     )
     response = llm.invoke(prompt)
     sources = [{"content": d.page_content[:200] + "...", "metadata": d.metadata} for d in docs]
