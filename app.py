@@ -461,8 +461,8 @@ def render_rich_answer(text):
             try:
                 data, _mime = cached_image(desc)
                 st.image(data, caption=desc, use_container_width=True)
-            except Exception:
-                st.caption(f"(Visual load nahi hua: {desc})")
+            except Exception as e:
+                st.caption(f"(Visual load nahi hua: {desc}) Error: {e}")
         pos = m.end()
     rest = IMAGE_TAG.sub("", text[pos:]).strip()
     if rest:
