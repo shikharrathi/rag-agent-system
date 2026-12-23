@@ -13,7 +13,8 @@ from sklearn.feature_extraction.text import HashingVectorizer
 import difflib
 from automation.agent_core import propose_actions
 from automation.github_tools import check_path, get_file, put_file, GitHubError
-from image_core import generate_image
+from image_core import generate_image_free
+import re
 
 load_dotenv()
 
@@ -216,6 +217,7 @@ def answer_question(llm, vs, question, history):
     prompt = (
         "You are a helpful AI assistant. Always answer in English only, even if the "
         "user writes in Hindi or Hinglish. Do not use Hindi in your answers.\n"
+        "When explaining a topic, add up to 2 visuals only where a picture really aids understanding (a process, a structure, an object). Place each one exactly where it belongs in your answer, in this format: [IMAGE: short English description of a clean educational illustration]. Do not use this format otherwise.\n"
         "Below is context from the user's documents. If the question is related to it, "
         "answer using that context. If it is not related, answer from your general knowledge.\n\n"
         f"Documents context:\n{context or 'No documents are loaded.'}\n\n"
@@ -272,11 +274,17 @@ def chat_view(provider_name, llm, model):
             with st.spinner("Index ban raha hai..."):
                 st.session_state.vectorstore = build_vectorstore()
 
-    for q, a, src in st.session_state.history:
+    for i, (q, a, src) in enumerate(st.session_state.history):
         with st.chat_message("user"):
             st.markdown(q)
         with st.chat_message("assistant"):
-            st.markdown(a)
+            render_rich_answer(a)
+            if i in st.session_state.get("chat_images", {}):
+                img_data, img_mime = st.session_state.chat_images[i]
+                st.image(img_data, use_container_width=True)
+                st.download_button("Download image", img_data,
+                                   file_name=f"image_{i+1}.{'jpg' if 'jpeg' in img_mime else 'png'}",
+                                   mime=img_mime, key=f"hist_dl_{i}")
             if src:
                 with st.expander("Sources"):
                     for s in src:
@@ -284,6 +292,10 @@ def chat_view(provider_name, llm, model):
 
     typed = st.chat_input("Ask anything...")
     prompt = typed or clicked
+    if prompt and is_image_request(prompt):
+        handle_image_chat(prompt)
+        prompt = None
+
     if prompt:
         with st.chat_message("user"):
             st.markdown(prompt)
@@ -298,7 +310,7 @@ def chat_view(provider_name, llm, model):
                     with st.spinner("Thinking..."):
                         answer, sources = answer_question(
                             llm, st.session_state.vectorstore, prompt, st.session_state.history)
-                    st.markdown(answer)
+                    render_rich_answer(answer)
                     if sources:
                         with st.expander("Sources"):
                             for s in sources:
@@ -424,30 +436,69 @@ def automation_view(llm):
             st.caption(line)
 
 
-def image_view():
-    st.caption("Image generate karo. Google key (GOOGLE_API_KEY) ho to Gemini, warna OpenAI (OPENAI_API_KEY).")
-    prompt = st.text_area("Image ka description", placeholder="e.g. minimal logo of a robot, dark background",
-                          key="img_prompt")
-    if st.button("Generate image", type="primary", use_container_width=True, key="img_go") and prompt.strip():
+@st.cache_data(ttl=86400, show_spinner=False)
+def cached_image(prompt):
+    """Same visual dobara bane to cache se aaye, chat reload par slow na ho."""
+    return generate_image_free(prompt, get_secret("POLLINATIONS_API_KEY"))
+
+
+IMAGE_TAG = re.compile(r"\[IMAGE:\s*(.+?)\]", re.I)
+MAX_VISUALS = 2
+
+
+def render_rich_answer(text):
+    """Answer ko text + inline images ke saath dikhata hai. [IMAGE: ...] tags ki jagah image aati hai."""
+    pos = 0
+    shown = 0
+    for m in IMAGE_TAG.finditer(text):
+        chunk = text[pos:m.start()].strip()
+        if chunk:
+            st.markdown(chunk)
+        desc = m.group(1).strip()
+        if shown < MAX_VISUALS:
+            shown += 1
+            try:
+                data, _mime = cached_image(desc)
+                st.image(data, caption=desc, use_container_width=True)
+            except Exception:
+                st.caption(f"(Visual load nahi hua: {desc})")
+        pos = m.end()
+    rest = IMAGE_TAG.sub("", text[pos:]).strip()
+    if rest:
+        st.markdown(rest)
+
+
+IMAGE_KEYWORDS = [
+    "generate an image", "generate image", "create an image", "create image",
+    "make an image", "draw ", "image of", "picture of", "photo of",
+    "image banao", "image bana", "tasveer banao", "photo banao",
+]
+
+
+def is_image_request(text):
+    t = text.strip().lower()
+    if t.startswith(("/image", "/img")):
+        return True
+    return any(k in t for k in IMAGE_KEYWORDS)
+
+
+def handle_image_chat(prompt):
+    """Chat ke andar hi image bana kar dikhata hai."""
+    text = re.sub(r"^\s*/(image|img)\s*", "", prompt, flags=re.I).strip() or prompt
+    idx = len(st.session_state.history)
+    with st.chat_message("user"):
+        st.markdown(prompt)
+    with st.chat_message("assistant"):
         with st.spinner("Image bana raha hoon..."):
             try:
-                data, mime = generate_image(
-                    prompt.strip(),
-                    gemini_key=get_secret("GOOGLE_API_KEY"),
-                    openai_key=get_secret("OPENAI_API_KEY"),
-                    gemini_model=get_secret("GEMINI_IMAGE_MODEL") or "gemini-2.5-flash-image",
-                    openai_model=get_secret("OPENAI_IMAGE_MODEL") or "gpt-image-1",
-                )
-                st.session_state.setdefault("images", []).insert(0, (prompt.strip(), data, mime))
-                st.session_state.images = st.session_state.images[:10]
+                data, mime = generate_image_free(text, get_secret("POLLINATIONS_API_KEY"))
+                st.session_state.setdefault("chat_images", {})[idx] = (data, mime)
+                answer = f"Image: {text}"
+                st.image(data, use_container_width=True)
             except Exception as e:
-                st.error(f"Image nahi bani: {e}")
-
-    for i, (p, data, mime) in enumerate(st.session_state.get("images", [])):
-        st.image(data, caption=p, use_container_width=True)
-        ext = "jpg" if "jpeg" in mime or "jpg" in mime else "png"
-        st.download_button("Download", data, file_name=f"image_{i+1}.{ext}", mime=mime,
-                           key=f"dl_{i}")
+                answer = f"Image nahi bani: {e}"
+                st.error(answer)
+    st.session_state.history.append((prompt, answer, []))
 
 
 def main():
@@ -456,14 +507,12 @@ def main():
     st.markdown(CSS, unsafe_allow_html=True)
 
     provider_name, llm, model = load_llm()
-    mode = st.radio("Mode", ["Chat", "Automation", "Image"], horizontal=True,
+    mode = st.radio("Mode", ["Chat", "Automation"], horizontal=True,
                     label_visibility="collapsed", key="mode")
     if mode == "Chat":
         chat_view(provider_name, llm, model)
-    elif mode == "Automation":
-        automation_view(llm)
     else:
-        image_view()
+        automation_view(llm)
 
 
 if __name__ == "__main__":
