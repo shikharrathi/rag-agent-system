@@ -13,6 +13,7 @@ from sklearn.feature_extraction.text import HashingVectorizer
 import difflib
 from automation.agent_core import propose_actions
 from automation.github_tools import check_path, get_file, put_file, GitHubError
+from image_core import generate_image
 
 load_dotenv()
 
@@ -423,18 +424,46 @@ def automation_view(llm):
             st.caption(line)
 
 
+def image_view():
+    st.caption("Image generate karo. Google key (GOOGLE_API_KEY) ho to Gemini, warna OpenAI (OPENAI_API_KEY).")
+    prompt = st.text_area("Image ka description", placeholder="e.g. minimal logo of a robot, dark background",
+                          key="img_prompt")
+    if st.button("Generate image", type="primary", use_container_width=True, key="img_go") and prompt.strip():
+        with st.spinner("Image bana raha hoon..."):
+            try:
+                data, mime = generate_image(
+                    prompt.strip(),
+                    gemini_key=get_secret("GOOGLE_API_KEY"),
+                    openai_key=get_secret("OPENAI_API_KEY"),
+                    gemini_model=get_secret("GEMINI_IMAGE_MODEL") or "gemini-2.5-flash-image",
+                    openai_model=get_secret("OPENAI_IMAGE_MODEL") or "gpt-image-1",
+                )
+                st.session_state.setdefault("images", []).insert(0, (prompt.strip(), data, mime))
+                st.session_state.images = st.session_state.images[:10]
+            except Exception as e:
+                st.error(f"Image nahi bani: {e}")
+
+    for i, (p, data, mime) in enumerate(st.session_state.get("images", [])):
+        st.image(data, caption=p, use_container_width=True)
+        ext = "jpg" if "jpeg" in mime or "jpg" in mime else "png"
+        st.download_button("Download", data, file_name=f"image_{i+1}.{ext}", mime=mime,
+                           key=f"dl_{i}")
+
+
 def main():
     st.set_page_config(page_title="AI Assistant", page_icon="✦",
                        layout="centered", initial_sidebar_state="collapsed")
     st.markdown(CSS, unsafe_allow_html=True)
 
     provider_name, llm, model = load_llm()
-    mode = st.radio("Mode", ["Chat", "Automation"], horizontal=True,
+    mode = st.radio("Mode", ["Chat", "Automation", "Image"], horizontal=True,
                     label_visibility="collapsed", key="mode")
     if mode == "Chat":
         chat_view(provider_name, llm, model)
-    else:
+    elif mode == "Automation":
         automation_view(llm)
+    else:
+        image_view()
 
 
 if __name__ == "__main__":
