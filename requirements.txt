@@ -12,3 +12,4 @@ chromadb
 scikit-learn
 openai
 requests
+pillow

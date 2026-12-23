@@ -439,7 +439,8 @@ def automation_view(llm):
 @st.cache_data(ttl=86400, show_spinner=False)
 def cached_image(prompt):
     """Same visual dobara bane to cache se aaye, chat reload par slow na ho."""
-    return generate_image_free(prompt, get_secret("POLLINATIONS_API_KEY"))
+    return generate_image_free(prompt, get_secret("CLOUDFLARE_ACCOUNT_ID"),
+                               get_secret("CLOUDFLARE_API_TOKEN"))
 
 
 IMAGE_TAG = re.compile(r"\[IMAGE:\s*(.+?)\]", re.I)
@@ -491,7 +492,8 @@ def handle_image_chat(prompt):
     with st.chat_message("assistant"):
         with st.spinner("Image bana raha hoon..."):
             try:
-                data, mime = generate_image_free(text, get_secret("POLLINATIONS_API_KEY"))
+                data, mime = generate_image_free(text, get_secret("CLOUDFLARE_ACCOUNT_ID"),
+                                                     get_secret("CLOUDFLARE_API_TOKEN"))
                 st.session_state.setdefault("chat_images", {})[idx] = (data, mime)
                 answer = f"Image: {text}"
                 st.image(data, use_container_width=True)
