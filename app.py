@@ -50,61 +50,73 @@ PROVIDERS = {
 CSS = """
 <style>
 :root {
-  --bg: #161614;
-  --panel: #22211f;
-  --text: #f1efe8;
-  --muted: #9c978d;
-  --accent: #d97757;
-  --border: #33312d;
+  --bg: #05060a;
+  --panel: #0e1016;
+  --text: #eef0f5;
+  --muted: #8a8fa0;
+  --border: #1d2030;
+  --accent: #ffffff;
 }
 html, body, .stApp, [data-testid="stAppViewContainer"] {
-  background: var(--bg) !important;
+  background: radial-gradient(ellipse 60% 45% at 50% 0%, rgba(120,130,170,0.18), transparent 70%),
+              var(--bg) !important;
   color: var(--text) !important;
-  font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-family: "Inter", "Segoe UI", system-ui, sans-serif;
 }
 #MainMenu, footer, [data-testid="stToolbar"], [data-testid="stDecoration"],
-[data-testid="stStatusWidget"] { display: none !important; }
+[data-testid="stStatusWidget"], [data-testid="stSidebar"] { display: none !important; }
 header[data-testid="stHeader"] { background: transparent !important; }
-.block-container { max-width: 760px; padding-top: 2.2rem; padding-bottom: 7rem; }
-.stMarkdown, .stMarkdown p, .stMarkdown li, .stCaption, label, p { color: var(--text); }
-.stCaption, [data-testid="stCaptionContainer"] { color: var(--muted) !important; }
+.block-container { max-width: 900px; padding-top: 1.2rem; padding-bottom: 6rem; }
 
-.hero { text-align: center; margin: 7vh 0 1.8rem; }
-.hero h1 { font-size: 2.2rem; font-weight: 500; letter-spacing: -0.01em; margin: 0; }
-.hero h1 span { color: var(--accent); }
-.hero p { color: var(--muted); margin-top: 0.5rem; font-size: 0.98rem; }
-
-.stButton > button {
-  border-radius: 999px; background: var(--panel); color: var(--text);
-  border: 1px solid var(--border); font-size: 0.85rem; padding: 0.45rem 0.9rem;
-  width: 100%; white-space: normal; line-height: 1.25; min-height: 2.6rem;
+/* top nav: pill buttons (mode switch) */
+[data-testid="stRadio"] > div { justify-content: center; }
+[data-testid="stRadio"] [role="radiogroup"] { gap: 0.5rem; }
+[data-testid="stRadio"] label {
+  background: transparent; border: 1px solid var(--border); border-radius: 999px;
+  padding: 0.35rem 1rem; cursor: pointer;
 }
-.stButton > button:hover { border-color: var(--accent); color: var(--accent); }
+[data-testid="stRadio"] label:has(input:checked) { background: var(--panel); border-color: #3a3f55; }
+[data-testid="stRadio"] label > div:first-child { display: none; }
+[data-testid="stRadio"] label p { color: var(--muted) !important; font-size: 0.9rem; }
+[data-testid="stRadio"] label:has(input:checked) p { color: var(--text) !important; }
 
+/* hero: spotlight + two-line greeting */
+.hero { text-align: center; margin: 9vh 0 2.2rem; }
+.hero .label { color: var(--muted); font-size: 0.75rem; letter-spacing: 0.08em; margin-bottom: 1.2rem; }
+.hero h1 { font-size: 2.1rem; font-weight: 300; color: #9aa0b2; margin: 0; }
+.hero .sub { font-size: 2.1rem; font-weight: 300; color: var(--text); margin: 0.1rem 0 0; }
+.hero b { font-weight: 500; }
+
+/* input card */
 [data-testid="stChatInput"] {
   background: var(--panel) !important; border: 1px solid var(--border) !important;
-  border-radius: 18px !important; box-shadow: 0 8px 30px rgba(0,0,0,0.25);
+  border-radius: 18px !important; box-shadow: 0 20px 60px rgba(0,0,0,0.5);
 }
 [data-testid="stChatInput"] textarea { color: var(--text) !important; background: transparent !important; }
 [data-testid="stChatInput"] textarea::placeholder { color: var(--muted) !important; }
-[data-testid="stChatInput"] button { color: var(--accent) !important; }
+[data-testid="stChatInput"] button { color: var(--bg) !important; background: var(--text) !important; border-radius: 999px !important; }
+
+/* suggestion cards */
+.stButton > button {
+  border-radius: 14px; background: var(--panel); color: var(--text);
+  border: 1px solid var(--border); font-size: 0.82rem; padding: 0.9rem 0.9rem;
+  width: 100%; min-height: 4.2rem; text-align: left; white-space: normal; line-height: 1.35;
+  justify-content: flex-start;
+}
+.stButton > button:hover { border-color: #3a3f55; color: var(--text); background: #14161f; }
 
 [data-testid="stChatMessage"] { background: transparent; padding: 0.35rem 0; }
-[data-testid="stExpander"] {
-  background: var(--panel); border: 1px solid var(--border) !important; border-radius: 14px;
-}
+[data-testid="stExpander"] { background: var(--panel); border: 1px solid var(--border) !important; border-radius: 14px; }
 [data-testid="stExpander"] summary, [data-testid="stExpander"] p { color: var(--text) !important; }
-[data-testid="stFileUploader"] section {
-  background: var(--bg) !important; border: 1px dashed var(--border) !important; border-radius: 12px;
-}
+[data-testid="stFileUploader"] section { background: var(--bg) !important; border: 1px dashed var(--border) !important; border-radius: 12px; }
 [data-testid="stAlert"] { border-radius: 12px; }
+.stCaption, [data-testid="stCaptionContainer"] { color: var(--muted) !important; }
 
 @media (max-width: 640px) {
-  .block-container { padding-left: 0.8rem; padding-right: 0.8rem; padding-top: 1.2rem; }
-  .hero { margin: 4vh 0 1.2rem; }
-  .hero h1 { font-size: 1.7rem; }
-  .stButton > button { font-size: 0.8rem; }
-  [data-testid="stChatMessage"] p { font-size: 0.95rem; line-height: 1.5; }
+  .block-container { padding-left: 0.8rem; padding-right: 0.8rem; }
+  .hero { margin: 5vh 0 1.4rem; }
+  .hero h1, .hero .sub { font-size: 1.5rem; }
+  .stButton > button { min-height: 3.6rem; font-size: 0.78rem; }
 }
 </style>
 """
@@ -232,7 +244,8 @@ def answer_question(llm, vs, question, history):
 
 SUGGESTIONS = [
     "Summarize my documents",
-    "Explain the RAG pipeline",
+    "Explain the RAG pipeline with a visual",
+    "Draw a dog in a park",
     "Write a short poem about the sea",
 ]
 
@@ -251,8 +264,8 @@ def chat_view(provider_name, llm, model):
     clicked = None
     if not st.session_state.history:
         st.markdown(
-            '<div class="hero"><h1>What can I <span>help</span> you with?</h1>'
-            '<p>Ask anything, or chat about your documents.</p></div>',
+            '<div class="hero"><p class="label">AI ASSISTANT</p>'
+            '<h1>Good to see you</h1><p class="sub">I am <b>ready to help</b> you</p></div>',
             unsafe_allow_html=True)
         cols = st.columns(len(SUGGESTIONS))
         for col, text in zip(cols, SUGGESTIONS):
