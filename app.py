@@ -96,6 +96,19 @@ header[data-testid="stHeader"] { background: transparent !important; }
 [data-testid="stChatInput"] textarea::placeholder { color: var(--muted) !important; }
 [data-testid="stChatInput"] button { color: var(--bg) !important; background: var(--text) !important; border-radius: 999px !important; }
 
+/* bottom input bar: Streamlit ki default light patti ko dark karo */
+[data-testid="stBottom"], [data-testid="stBottom"] > div,
+[data-testid="stBottomBlockContainer"], [data-testid="stBottomBlockContainer"] > div {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+[data-testid="stChatInput"] div[data-baseweb="textarea"],
+[data-testid="stChatInput"] div[data-baseweb="base-input"],
+[data-testid="stChatInput"] > div {
+  background: var(--panel) !important;
+  background-color: var(--panel) !important;
+}
+
 /* suggestion cards */
 .stButton > button {
   border-radius: 14px; background: var(--panel); color: var(--text);
